@@ -18,15 +18,15 @@ A publicação não usa PRESENCA_BACKEND_URL, Gunicorn, VPS, servidor externo, n
 
 O nome do Worker mantém-se presenca-plus-edge para coincidir com a ligação existente no painel Cloudflare.
 
-O repositório contém package.json com os comandos de build e deploy. Para este projecto Python, os comandos são:
+O repositório contém package.json com um comando de deploy auto-suficiente. Configure:
 
-- Build command: npm run build
-- Deploy command: npm run deploy
-- Root directory: raiz do repositório
+- Build command: deixe vazio.
+- Deploy command: npm run deploy.
+- Root directory: raiz do repositório.
 
-O build prepara automaticamente cloudflare/site_assets/; o deploy usa Pywrangler para empacotar as dependências Python e publicar o Worker.
+O comando npm run deploy instala as dependências Python, prepara automaticamente cloudflare/site_assets/ e usa Pywrangler para empacotar e publicar o Worker. Não configure um build separado, para evitar repetir o mesmo trabalho.
 
-Nota sobre a ligação que já existe: as definições de Build/Deploy ficam guardadas no painel Workers Builds, não no GitHub nem no wrangler.toml. Se o Worker existente continuar configurado com npx wrangler deploy, actualize uma única vez os dois comandos acima em Workers & Pages → presenca-plus-edge → Settings → Builds. Não é necessário criar manualmente a base D1 nem o bucket R2; o provisionamento é feito pelo deploy conforme os bindings declarados.
+Nota sobre a ligação que já existe: as definições de Build/Deploy ficam guardadas no painel Workers Builds, não no GitHub nem no wrangler.toml. Se o Worker existente continuar configurado com npx wrangler deploy, actualize uma única vez o Deploy command para npm run deploy em Workers & Pages → presenca-plus-edge → Settings → Builds e deixe o Build command vazio. Não é necessário criar manualmente a base D1 nem o bucket R2; o provisionamento é feito pelo deploy conforme os bindings declarados.
 
 ## Recursos e dados
 
