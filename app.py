@@ -611,7 +611,7 @@ def department_delete(did):
     return redirect(url_for("departments"))
 
 
-@app.route("/attendance", methods=["GET", "POST"])
+@app.route("/attendance")
 @permission_required("attendance", "r")
 def attendance():
     d = parse_date(request.args.get("day"), local_today())
