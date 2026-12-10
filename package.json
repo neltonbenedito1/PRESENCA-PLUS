@@ -1,0 +1,8 @@
+{
+  "name": "presenca-plus-cloudflare",
+  "private": true,
+  "scripts": {
+    "build": "uv sync --group dev && uv run python scripts/build_cloudflare_assets.py",
+    "deploy": "uv sync --group dev && uv run python scripts/build_cloudflare_assets.py && uv run pywrangler deploy"
+  }
+}

@@ -14,17 +14,21 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Preparar Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Verificar sintaxe Python
-        run: python -m compileall -q app.py wsgi.py late_scheduler.py
+        uses: astral-sh/setup-uv@v5
 
       - name: Preparar Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "22"
 
-      - name: Validar configuração e bundle Wrangler
-        run: npx --yes wrangler@4.173.0 deploy --dry-run
+      - name: Instalar dependências Python
+        run: uv sync --group dev
+
+      - name: Preparar templates e ficheiros estáticos
+        run: uv run python scripts/build_cloudflare_assets.py
+
+      - name: Verificar sintaxe Python
+        run: uv run python -m compileall -q app.py cloudflare scripts
+
+      - name: Validar bundle Python Worker e Wrangler
+        run: uv run pywrangler deploy --dry-run

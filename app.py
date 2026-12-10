@@ -18,29 +18,36 @@ from sqlalchemy import text, inspect
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 APP_TZ = ZoneInfo(os.getenv("APP_TIMEZONE", "Africa/Maputo"))
+CLOUDFLARE_WORKER = os.getenv("PRESENCA_CLOUDFLARE_WORKER", "0") == "1"
 app = Flask(__name__)
 APP_ENV = os.getenv("APP_ENV", "development").lower()
 SECRET_KEY = os.getenv("SECRET_KEY", "dev-only-change-me")
-if APP_ENV == "production" and SECRET_KEY in ("", "dev-only-change-me", "SUBSTITUIR_POR_CHAVE_FORTE"):
+if APP_ENV == "production" and SECRET_KEY in ("", "dev-only-change-me", "SUBSTITUIR_POR_CHAVE_FORTE") and not CLOUDFLARE_WORKER:
     raise RuntimeError("Defina uma SECRET_KEY forte antes de executar PRESENÇA+ em produção.")
 app.config["SECRET_KEY"] = SECRET_KEY
-# Base de dados estritamente local: o ficheiro fica dentro de instance/ por padrão.
-# A configuração é estritamente local: não existe ligação a bases de dados remotas.
-Path(app.instance_path).mkdir(parents=True, exist_ok=True)
-database_file = Path(os.getenv("DATABASE_PATH", str(Path(app.instance_path) / "assiduidade.db"))).expanduser()
-if not database_file.is_absolute():
-    database_file = Path(app.root_path) / database_file
-database_file.parent.mkdir(parents=True, exist_ok=True)
-app.config["SQLALCHEMY_DATABASE_URI"] = f"sqlite:///{database_file.resolve().as_posix()}"
+app.config["PRESENCA_CLOUDFLARE_WORKER"] = CLOUDFLARE_WORKER
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 app.config["SESSION_COOKIE_SECURE"] = os.getenv("COOKIE_SECURE", "1" if APP_ENV == "production" else "0") == "1"
-# Quando activado, confia apenas no salto de proxy configurado (por exemplo, o Worker PRESENÇA+).
-# O backend deve estar acessível apenas através do proxy/túnel de confiança.
-if os.getenv("TRUST_PROXY_HEADERS", "0") == "1":
-    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
-app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {"connect_args": {"check_same_thread": False, "timeout": 30}}
+
+if CLOUDFLARE_WORKER:
+    # A ligação ao D1 é injectada pelo Python Worker em cada pedido.
+    from cloudflare.d1_runtime import d1_engine_options
+    app.config["SQLALCHEMY_DATABASE_URI"] = "cloudflare_d1://"
+    app.config["SQLALCHEMY_ENGINE_OPTIONS"] = d1_engine_options()
+else:
+    # Execução local continua a utilizar SQLite no disco, sem servidor de base de dados.
+    Path(app.instance_path).mkdir(parents=True, exist_ok=True)
+    database_file = Path(os.getenv("DATABASE_PATH", str(Path(app.instance_path) / "assiduidade.db"))).expanduser()
+    if not database_file.is_absolute():
+        database_file = Path(app.root_path) / database_file
+    database_file.parent.mkdir(parents=True, exist_ok=True)
+    app.config["SQLALCHEMY_DATABASE_URI"] = f"sqlite:///{database_file.resolve().as_posix()}"
+    app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {"connect_args": {"check_same_thread": False, "timeout": 30}}
+    if os.getenv("TRUST_PROXY_HEADERS", "0") == "1":
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+
 db = SQLAlchemy(app)
 login_manager = LoginManager(app)
 login_manager.login_view = "login"
@@ -825,15 +832,99 @@ def reports_xlsx():
     return send_file(out, as_attachment=True, download_name=f"assiduidade_{start}_{end}.xlsx", mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
+def _pdf_literal(value):
+    raw = str(value).encode("cp1252", "replace")
+    output = []
+    for byte in raw:
+        if byte in (40, 41, 92):
+            output.append("\\\\" + chr(byte))
+        elif byte < 32 or byte > 126:
+            output.append("\\%03o" % byte)
+        else:
+            output.append(chr(byte))
+    return "".join(output)
+
+
+def _make_simple_pdf(lines):
+    # PDF simples com fonte standard WinAnsi: dispensa dependências C/Pillow no Python Worker.
+    wrapped = []
+    for line in lines:
+        line = str(line)
+        while len(line) > 125:
+            wrapped.append(line[:125])
+            line = line[125:]
+        wrapped.append(line)
+    page_lines = [wrapped[i:i + 42] for i in range(0, len(wrapped), 42)] or [[]]
+    objects = {}
+    page_ids = []
+    next_id = 4
+    for page in page_lines:
+        page_id, stream_id = next_id, next_id + 1
+        next_id += 2
+        page_ids.append(page_id)
+        commands = ["BT", "/F1 8 Tf", "28 565 Td"]
+        for line in page:
+            commands.append("(" + _pdf_literal(line) + ") Tj")
+            commands.append("0 -12 Td")
+        commands.append("ET")
+        stream = ("\n".join(commands)).encode("ascii")
+        objects[stream_id] = b"<< /Length " + str(len(stream)).encode("ascii") + b" >>\nstream\n" + stream + b"\nendstream"
+        objects[page_id] = (
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] "
+            f"/Resources << /Font << /F1 3 0 R >> >> /Contents {stream_id} 0 R >>"
+        ).encode("ascii")
+    kids = " ".join(f"{pid} 0 R" for pid in page_ids)
+    objects[1] = b"<< /Type /Catalog /Pages 2 0 R >>"
+    objects[2] = f"<< /Type /Pages /Kids [{kids}] /Count {len(page_ids)} >>".encode("ascii")
+    objects[3] = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
+    total = max(objects)
+    output = bytearray(b"%PDF-1.4\n%\\xe2\\xe3\\xcf\\xd3\n")
+    offsets = [0] * (total + 1)
+    for object_id in range(1, total + 1):
+        offsets[object_id] = len(output)
+        output.extend(f"{object_id} 0 obj\n".encode("ascii"))
+        output.extend(objects[object_id])
+        output.extend(b"\nendobj\n")
+    xref_offset = len(output)
+    output.extend(f"xref\n0 {total + 1}\n".encode("ascii"))
+    output.extend(b"0000000000 65535 f \n")
+    for object_id in range(1, total + 1):
+        output.extend(f"{offsets[object_id]:010d} 00000 n \n".encode("ascii"))
+    output.extend(
+        f"trailer\n<< /Size {total + 1} /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF".encode("ascii")
+    )
+    return bytes(output)
+
+
 @app.route("/reports.pdf")
 @permission_required("reports", "r")
 def reports_pdf():
+    query, start, end = filtered_attendance_query()
+    if CLOUDFLARE_WORKER:
+        lines = [
+            "RELATORIO DE ASSIDUIDADE - PRESENCA+",
+            f"Periodo: {start:%d/%m/%Y} a {end:%d/%m/%Y}",
+            "",
+            "Data | Codigo | Funcionario | Departamento | Entrada | Saida | Estado | Horas",
+            "-" * 120,
+        ]
+        for r in query.all():
+            hours = round((r.check_out-r.check_in).total_seconds()/3600, 2) if r.check_out and r.check_in else 0
+            lines.append(" | ".join([
+                r.work_date.strftime("%d/%m/%Y"), r.employee.code, r.employee.name,
+                r.employee.department.name if r.employee.department else "-",
+                r.check_in.strftime("%H:%M") if r.check_in else "-",
+                r.check_out.strftime("%H:%M") if r.check_out else "-",
+                r.status, str(hours)
+            ]))
+        out = io.BytesIO(_make_simple_pdf(lines))
+        return send_file(out, as_attachment=True, download_name=f"assiduidade_{start}_{end}.pdf", mimetype="application/pdf")
+
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4, landscape
     from reportlab.lib.styles import getSampleStyleSheet
     from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
     from reportlab.lib.units import mm
-    query, start, end = filtered_attendance_query()
     out = io.BytesIO(); doc = SimpleDocTemplate(out, pagesize=landscape(A4), rightMargin=12*mm, leftMargin=12*mm, topMargin=12*mm, bottomMargin=12*mm)
     styles = getSampleStyleSheet(); story = [Paragraph("Relatório de Assiduidade — PRESENÇA+", styles["Title"]), Paragraph(f"Período: {start:%d/%m/%Y} a {end:%d/%m/%Y}", styles["Normal"]), Spacer(1, 6*mm)]
     data = [["Data", "Código", "Funcionário", "Departamento", "Entrada", "Saída", "Estado", "Horas"]]
@@ -846,7 +937,6 @@ def reports_pdf():
     table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#14213d")),("TEXTCOLOR",(0,0),(-1,0),colors.white),("FONTNAME",(0,0),(-1,0),"Helvetica-Bold"),("GRID",(0,0),(-1,-1),0.25,colors.HexColor("#D6DCE5")),("FONTSIZE",(0,0),(-1,-1),8),("VALIGN",(0,0),(-1,-1),"MIDDLE"),("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.white,colors.HexColor("#F4F6FA")])]))
     story.append(table); doc.build(story); out.seek(0)
     return send_file(out, as_attachment=True, download_name=f"assiduidade_{start}_{end}.pdf", mimetype="application/pdf")
-
 
 @app.route("/audit")
 @permission_required("audit", "r")
@@ -1260,6 +1350,26 @@ def api_check_out(eid):
     return jsonify(ok=True, check_out=moment.isoformat())
 
 
+def _cloudflare_backup_models():
+    return [User, Department, Employee, Attendance, Absence, Audit, AttendanceSettings,
+            Notification, PushSubscription, LateAlert, Shift, ShiftAssignment, ApiToken]
+
+
+def _backup_value(value):
+    if isinstance(value, (datetime, date, time)):
+        return value.isoformat()
+    if isinstance(value, bytes):
+        import base64
+        return {"__base64__": base64.b64encode(value).decode("ascii")}
+    return value
+
+
+def _js_to_python(value):
+    if hasattr(value, "to_py"):
+        return value.to_py()
+    return value
+
+
 def backup_directory():
     configured = (os.getenv("BACKUP_DIR") or os.path.join(app.instance_path, "backups")).strip()
     path = Path(configured).expanduser()
@@ -1270,24 +1380,54 @@ def backup_directory():
 
 
 def create_backup():
-    """Cria uma cópia consistente do ficheiro SQLite local."""
+    """Cria backup nativo: JSON no R2 quando corre no Worker, SQLite no modo local."""
     with app.app_context():
+        if CLOUDFLARE_WORKER:
+            from pyodide.ffi import run_sync
+            from cloudflare.d1_runtime import get_worker_env
+            env = get_worker_env()
+            if env is None or not getattr(env, "BACKUPS", None):
+                raise RuntimeError("O binding R2 BACKUPS não está disponível.")
+            tables = {}
+            for model in _cloudflare_backup_models():
+                records = []
+                for item in model.query.all():
+                    records.append({
+                        column.name: _backup_value(getattr(item, column.name))
+                        for column in model.__table__.columns
+                    })
+                tables[model.__tablename__] = records
+            payload = json.dumps({
+                "format": "PRESENCA_PLUS_D1_BACKUP",
+                "version": 1,
+                "created_at": now().isoformat(),
+                "tables": tables,
+            }, ensure_ascii=False, separators=(",", ":"))
+            filename = f"assiduidade_{now():%Y%m%d_%H%M%S}.json"
+            run_sync(env.BACKUPS.put(filename, payload))
+            return filename
+
         if db.engine.dialect.name != "sqlite":
-            raise RuntimeError("Esta instalação suporta exclusivamente SQLite local.")
-        database=db.engine.url.database
-        if not database or database == ":memory:": raise RuntimeError("Base SQLite em memória não pode ser arquivada por este módulo.")
-        source=db.engine.raw_connection(); filename=f"assiduidade_{now():%Y%m%d_%H%M%S}.db"; target_path=os.path.join(backup_directory(),filename)
+            raise RuntimeError("O backup local suporta exclusivamente SQLite.")
+        database = db.engine.url.database
+        if not database or database == ":memory:":
+            raise RuntimeError("Base SQLite em memória não pode ser arquivada por este módulo.")
+        source = db.engine.raw_connection()
+        filename = f"assiduidade_{now():%Y%m%d_%H%M%S}.db"
+        target_path = os.path.join(backup_directory(), filename)
         try:
             with sqlite3.connect(target_path) as target:
                 source.driver_connection.backup(target)
         finally:
             source.close()
-        retention=max(1,int(os.getenv("BACKUP_RETENTION_DAYS","30")))
-        cutoff=datetime.now().timestamp()-retention*86400
+        retention = max(1, int(os.getenv("BACKUP_RETENTION_DAYS", "30")))
+        cutoff = datetime.now().timestamp() - retention * 86400
         for item in os.scandir(backup_directory()):
             if item.is_file() and item.name.startswith("assiduidade_") and item.name.endswith(".db") and item.stat().st_mtime < cutoff:
-                try: os.remove(item.path)
-                except OSError: app.logger.exception("Não foi possível remover backup expirado")
+                try:
+                    os.remove(item.path)
+                except OSError:
+                    app.logger.exception("Não foi possível remover backup expirado")
         return target_path
 
 
@@ -1295,39 +1435,86 @@ def create_backup():
 @permission_required("backups", "r")
 def backups():
     if request.method == "POST":
-        if not current_user.can("backups", "w"): abort(403)
+        if not current_user.can("backups", "w"):
+            abort(403)
         try:
-            filename=create_backup(); audit("BACKUP_CREATE", os.path.basename(filename)); db.session.commit(); flash("Backup criado: "+os.path.basename(filename), "success")
+            filename = create_backup()
+            audit("BACKUP_CREATE", os.path.basename(filename))
+            db.session.commit()
+            flash("Backup criado: " + os.path.basename(filename), "success")
         except Exception as exc:
-            db.session.rollback(); flash("Falha ao criar backup: "+str(exc), "danger")
-    q=request.args.get("q", "").strip()
-    files=[]
-    for item in os.scandir(backup_directory()):
-        if item.is_file() and item.name.endswith(".db") and (not q or q.lower() in item.name.lower()):
-            files.append({"name":item.name,"size":item.stat().st_size,"modified":datetime.fromtimestamp(item.stat().st_mtime)})
-    files.sort(key=lambda x:x["modified"], reverse=True)
+            db.session.rollback()
+            flash("Falha ao criar backup: " + str(exc), "danger")
+    q = request.args.get("q", "").strip()
+    files = []
+    if CLOUDFLARE_WORKER:
+        from pyodide.ffi import run_sync
+        from cloudflare.d1_runtime import get_worker_env
+        result = _js_to_python(run_sync(get_worker_env().BACKUPS.list()))
+        objects = result.get("objects", []) if isinstance(result, dict) else getattr(result, "objects", [])
+        objects = _js_to_python(objects) or []
+        for item in objects:
+            item = _js_to_python(item)
+            if not isinstance(item, dict):
+                item = {"key": getattr(item, "key", ""), "size": getattr(item, "size", 0), "uploaded": getattr(item, "uploaded", "")}
+            name = str(item.get("key", ""))
+            if name.startswith("assiduidade_") and name.endswith(".json") and (not q or q.lower() in name.lower()):
+                files.append({"name": name, "size": int(item.get("size", 0) or 0), "modified": str(item.get("uploaded", ""))})
+    else:
+        for item in os.scandir(backup_directory()):
+            if item.is_file() and item.name.endswith(".db") and (not q or q.lower() in item.name.lower()):
+                files.append({"name": item.name, "size": item.stat().st_size, "modified": datetime.fromtimestamp(item.stat().st_mtime)})
+        files.sort(key=lambda x: x["modified"], reverse=True)
     return render_template("backups.html", backups=files)
 
 
 @app.route("/backups/<path:filename>/download")
 @permission_required("backups", "r")
 def backup_download(filename):
-    safe=os.path.basename(filename)
-    if safe != filename or not safe.startswith("assiduidade_") or not safe.endswith(".db"): abort(404)
-    path=os.path.join(backup_directory(),safe)
-    if not os.path.isfile(path): abort(404)
-    return send_file(path,as_attachment=True,download_name=safe)
+    safe = os.path.basename(filename)
+    if safe != filename or not safe.startswith("assiduidade_"):
+        abort(404)
+    if CLOUDFLARE_WORKER:
+        if not safe.endswith(".json"):
+            abort(404)
+        from pyodide.ffi import run_sync
+        from cloudflare.d1_runtime import get_worker_env
+        obj = run_sync(get_worker_env().BACKUPS.get(safe))
+        if obj is None:
+            abort(404)
+        data = str(run_sync(obj.text()))
+        return Response(data, mimetype="application/json", headers={"Content-Disposition": f'attachment; filename="{safe}"', "Cache-Control": "private, no-store"})
+    if not safe.endswith(".db"):
+        abort(404)
+    path = os.path.join(backup_directory(), safe)
+    if not os.path.isfile(path):
+        abort(404)
+    return send_file(path, as_attachment=True, download_name=safe)
 
 
 @app.route("/backups/<path:filename>/delete", methods=["POST"])
 @permission_required("backups", "d")
 def backup_delete(filename):
-    safe=os.path.basename(filename)
-    if safe != filename or not safe.startswith("assiduidade_") or not safe.endswith(".db"): abort(404)
-    path=os.path.join(backup_directory(),safe)
-    if os.path.isfile(path): os.remove(path); audit("BACKUP_DELETE",safe); db.session.commit()
+    safe = os.path.basename(filename)
+    if safe != filename or not safe.startswith("assiduidade_"):
+        abort(404)
+    if CLOUDFLARE_WORKER:
+        if not safe.endswith(".json"):
+            abort(404)
+        from pyodide.ffi import run_sync
+        from cloudflare.d1_runtime import get_worker_env
+        run_sync(get_worker_env().BACKUPS.delete(safe))
+        audit("BACKUP_DELETE", safe)
+        db.session.commit()
+        return redirect(url_for("backups"))
+    if not safe.endswith(".db"):
+        abort(404)
+    path = os.path.join(backup_directory(), safe)
+    if os.path.isfile(path):
+        os.remove(path)
+        audit("BACKUP_DELETE", safe)
+        db.session.commit()
     return redirect(url_for("backups"))
-
 
 def migrate_sqlite():
     """Aplica migrações incrementais exclusivamente na base SQLite local."""
@@ -1374,22 +1561,43 @@ def migrate_sqlite():
         conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_single_administrator ON \"user\"(role) WHERE role = 'Administrador'"))
 
 
-with app.app_context():
-    db.create_all()
-    migrate_sqlite()
-    get_settings()
-    # Converte utilizadores antigos para permissões explícitas por utilizador.
-    for u in User.query.all():
-        if not u.modules_access:
-            u.modules_access = json.dumps(ALL_MODULES if u.role == "Administrador" else DEFAULT_MODULES)
-        if not u.permissions or u.permissions == "{}":
-            u.permissions = json.dumps({m: {"r": True, "w": True, "d": True} for m in ALL_MODULES} if u.role == "Administrador" else DEFAULT_PERMISSIONS)
-        if not u.session_token: u.session_token = secrets.token_urlsafe(32)
-    db.session.commit()
+def initialize_local_database():
+    with app.app_context():
+        db.create_all()
+        migrate_sqlite()
+        get_settings()
+        # Converte utilizadores antigos para permissões explícitas por utilizador.
+        for u in User.query.all():
+            if not u.modules_access:
+                u.modules_access = json.dumps(ALL_MODULES if u.role == "Administrador" else DEFAULT_MODULES)
+            if not u.permissions or u.permissions == "{}":
+                u.permissions = json.dumps({m: {"r": True, "w": True, "d": True} for m in ALL_MODULES} if u.role == "Administrador" else DEFAULT_PERMISSIONS)
+            if not u.session_token:
+                u.session_token = secrets.token_urlsafe(32)
+        db.session.commit()
 
 
-# Scheduler opcional: active no servidor para verificar atrasos mesmo sem um utilizador no browser.
-if os.getenv("ENABLE_LATE_SCHEDULER", "1") == "1":
+def initialize_cloudflare_database():
+    """Cria o esquema inicial no D1 persistente; executado uma vez pelo Worker."""
+    with app.app_context():
+        db.create_all()
+        db.session.execute(text('CREATE UNIQUE INDEX IF NOT EXISTS "uq_single_administrator" ON "user"(role) WHERE role = \'Administrador\''))
+        get_settings()
+        for u in User.query.all():
+            if not u.modules_access:
+                u.modules_access = json.dumps(ALL_MODULES if u.role == "Administrador" else DEFAULT_MODULES)
+            if not u.permissions or u.permissions == "{}":
+                u.permissions = json.dumps({m: {"r": True, "w": True, "d": True} for m in MODULES} if u.role == "Administrador" else DEFAULT_PERMISSIONS)
+            if not u.session_token:
+                u.session_token = secrets.token_urlsafe(32)
+        db.session.commit()
+
+
+if not CLOUDFLARE_WORKER:
+    initialize_local_database()
+
+# No Worker não existe processo persistente; os atrasos e backups são executados por Cron Triggers.
+if not CLOUDFLARE_WORKER and os.getenv("ENABLE_LATE_SCHEDULER", "1") == "1":
     try:
         from apscheduler.schedulers.background import BackgroundScheduler
         scheduler = BackgroundScheduler(timezone=str(APP_TZ))

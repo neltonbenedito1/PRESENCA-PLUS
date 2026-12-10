@@ -1,101 +1,79 @@
-# Deploy do PRESENÇA+ através do Cloudflare
+# PRESENÇA+ — Deploy no Cloudflare Workers
 
-## O que o Cloudflare publica
+## Arquitectura
 
-O ficheiro `wrangler.toml` configura Wrangler para publicar o Worker `cloudflare/worker.js` e servir a pasta `static/`. Isto resolve a falha do log em que Wrangler não conseguia detectar a pasta de ficheiros estáticos.
+Esta edição executa a aplicação Flask dentro de um Python Worker, sem backend Flask externo.
 
-O Worker funciona como gateway:
-- serve os recursos estáticos de `/static/`;
-- encaminha os restantes pedidos HTTP para o backend Flask;
-- preserva cookies e cabeçalhos necessários à sessão;
-- não coloca páginas ou respostas com dados pessoais em cache;
-- disponibiliza `GET /__edge-health` para confirmar que a camada Cloudflare está activa.
+| Componente | Função |
+|---|---|
+| Python Worker + WSGI | Executa as páginas Flask, autenticação e API móvel |
+| D1 (binding DB) | Base de dados relacional persistente para todos os registos da aplicação |
+| R2 (binding BACKUPS) | Armazena backups JSON gerados pela aplicação |
+| Static Assets (binding ASSETS) | Serve os templates Jinja e os ficheiros da pasta static/ |
+| Cron Triggers | Verificação de atrasos a cada minuto e backup diário às 02:00 de Maputo |
 
-**O Worker não executa o Flask e não guarda a base de dados SQLite.** O backend Flask precisa de continuar num computador ou servidor com armazenamento persistente. Não configure o URL do Worker como backend, pois isso criaria um ciclo de encaminhamento.
+A publicação não usa PRESENCA_BACKEND_URL, Gunicorn, VPS, servidor externo, nem uma base de dados de terceiros. D1 e R2 são serviços nativos da Cloudflare.
 
-## 1. Preparar o backend Flask
+## Workers Builds ligados ao GitHub
 
-Depois de clonar/copiar o repositório para o servidor e instalar as dependências, execute o configurador incluído:
+O nome do Worker mantém-se presenca-plus-edge para coincidir com a ligação existente no painel Cloudflare.
 
-- Linux/macOS: `bash scripts/configure_flask_production.sh`
-- Windows: `py -3 scripts/configure_flask_production.py` (ou execute `scripts\\configure_flask_production.bat`)
+O repositório contém package.json com os comandos de build e deploy. Para este projecto Python, os comandos são:
 
-O configurador Python é multiplataforma. O script cria `.env` a partir de `.env.example` quando necessário e configura:
+- Build command: npm run build
+- Deploy command: npm run deploy
+- Root directory: raiz do repositório
 
-- `APP_ENV=production`;
-- `COOKIE_SECURE=1`;
-- `TRUST_PROXY_HEADERS=1`;
-- uma `SECRET_KEY` aleatória e forte, gerada no próprio servidor se a chave actual estiver ausente, for de exemplo ou for demasiado curta.
+O build prepara automaticamente cloudflare/site_assets/; o deploy usa Pywrangler para empacotar as dependências Python e publicar o Worker.
 
-Uma chave válida já existente é preservada. O ficheiro `.env` recebe permissões restritas (`0600`) e nunca deve ser enviado para GitHub. O configurador não imprime nem revela a chave. Execute-o novamente apenas quando pretender aplicar estas definições ao backend.
+Nota sobre a ligação que já existe: as definições de Build/Deploy ficam guardadas no painel Workers Builds, não no GitHub nem no wrangler.toml. Se o Worker existente continuar configurado com npx wrangler deploy, actualize uma única vez os dois comandos acima em Workers & Pages → presenca-plus-edge → Settings → Builds. Não é necessário criar manualmente a base D1 nem o bucket R2; o provisionamento é feito pelo deploy conforme os bindings declarados.
 
-**Importante:** `TRUST_PROXY_HEADERS=1` só é seguro quando o backend não está exposto directamente à Internet e só recebe tráfego através do Worker/túnel/proxy de confiança. Restrinja a porta do Gunicorn a localhost/rede privada e não permita que clientes arbitrários enviem cabeçalhos `X-Forwarded-*`.
+## Recursos e dados
 
+O wrangler.toml declara:
+- D1: binding DB, base com nome presenca-plus-db, sem ID fixo no repositório para permitir provisionamento na conta ligada.
+- R2: binding BACKUPS, provisionado para guardar backups.
+- Assets: cloudflare/site_assets, gerado no build.
 
-No servidor que vai guardar os dados, instale o projecto e configure o ambiente:
+O primeiro pedido cria as tabelas D1, a configuração padrão e a chave de sessão Flask. A chave é criada uma vez e fica guardada na tabela interna _presenca_meta; não é necessário adicionar um secret manual.
 
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-```
+Os dados não ficam no browser do visitante. Ficam numa base D1 partilhada do projecto, para que todos os utilizadores autorizados vejam os mesmos registos em qualquer dispositivo.
 
-Crie o ficheiro `.env` a partir de `.env.example` e defina, no mínimo:
+## Tarefas agendadas
 
-```dotenv
-APP_ENV=production
-SECRET_KEY=COLOQUE_AQUI_UMA_CHAVE_LONGA_E_ALEATORIA
-APP_TIMEZONE=Africa/Maputo
-DATABASE_PATH=/srv/presenca/instance/assiduidade.db
-BACKUP_DIR=/srv/presenca/backups
-COOKIE_SECURE=1
-TRUST_PROXY_HEADERS=1
-ENABLE_LATE_SCHEDULER=0
-ENABLE_BACKUP_SCHEDULER=0
-```
+- * * * * *: executa a verificação automática de atrasos a cada minuto.
+- 0 0 * * *: cria um backup diário no R2. A hora corresponde a 02:00 em Moçambique (UTC+2).
 
-Crie as pastas de dados e atribua permissões de escrita ao utilizador que executa a aplicação. A base SQLite e os backups devem ficar em volumes persistentes e fora do repositório Git.
+Os Cron Triggers da Cloudflare usam UTC. As notificações internas são armazenadas no D1. Web Push externo permanece opcional e não é necessário para o funcionamento principal.
 
-Execute o servidor WSGI, por exemplo:
+## Desenvolvimento e testes locais
 
-```bash
-gunicorn --workers 2 --bind 127.0.0.1:8000 wsgi:application
-```
+Instale uv e Node.js.
 
-Execute também uma única instância do agendador para atrasos e backups, conforme a configuração pretendida:
+~~~bash
+uv sync --group dev
+uv run python scripts/build_cloudflare_assets.py
+uv run pywrangler dev
+~~~
 
-```bash
-ENABLE_BACKUP_SCHEDULER=1 BACKUP_TIME=02:00 python late_scheduler.py
-```
+O Wrangler executa localmente com bindings simulados/persistentes para desenvolvimento. Para publicar manualmente:
 
-O backend deve ser exposto com HTTPS através de um domínio próprio, de preferência por Cloudflare Tunnel ou firewall que permita apenas o tráfego do proxy de confiança. Use um hostname de backend separado do hostname público do Worker. Não exponha directamente a porta Gunicorn à Internet.
+~~~bash
+npm run deploy
+~~~
 
-## 2. Configurar o Cloudflare
+Para verificar apenas o edge health após publicar, abra:
 
-No projecto Workers Builds:
-1. Defina a raiz do projecto como a raiz deste repositório.
-2. Defina o comando de deploy como `npx wrangler deploy`.
-3. O comando de build Python `pip install -r requirements.txt` não é necessário para o Worker JavaScript; pode deixar o campo Build command vazio. As dependências Python são instaladas no servidor Flask, não no Worker.
-4. Confirme que o Wrangler lê o `wrangler.toml` da raiz.
+~~~text
+https://SEU-WORKER/__edge-health
+~~~
 
-Depois de criar o Worker, configure o secret com a origem HTTPS do backend (sem caminhos, parâmetros ou barra final):
+A resposta deve indicar status: ok e database: connected.
 
-```bash
-npx wrangler secret put PRESENCA_BACKEND_URL
-```
+## Base de dados e limitações
 
-Quando solicitado, introduza, por exemplo, `https://backend.exemplo.co.mz`. Este deve ser o endereço do servidor Flask, não o endereço público do Worker.
+O D1 é SQLite gerido pela Cloudflare, mas não é um ficheiro SQLite gravado no disco do Worker. Workers são ambientes sem disco persistente partilhado; D1 é o armazenamento persistente apropriado para os dados comuns do site.
 
-Também pode criar o secret em Worker → Settings → Variables and Secrets. O nome tem de ser exactamente `PRESENCA_BACKEND_URL`.
+A integração ORM usa o pacote sqlalchemy-cloudflare-d1 para ligar SQLAlchemy ao binding D1. O driver D1 não oferece transacções SQL tradicionais: cada instrução é persistida individualmente. Por isso, operações que alteram várias tabelas não têm a mesma atomicidade de uma transacção SQLite local. Faça testes de aceitação com os fluxos administrativos antes de usar em produção.
 
-## 3. Verificar a publicação
-
-Abra:
-- `https://SEU-WORKER/__edge-health` — deve devolver JSON com `"status": "ok"`;
-- `https://SEU-WORKER/login` — deve abrir a aplicação Flask quando o backend estiver configurado e acessível.
-
-Se receber HTTP 503, falta configurar o secret. Se receber HTTP 502, o Worker não consegue contactar o backend. Verifique o DNS, o túnel, HTTPS e se Gunicorn está em execução.
-
-## Limite arquitectural
-
-Para executar todo o sistema dentro da infraestrutura Cloudflare sem um servidor Flask, seria necessário desenvolver uma edição diferente: reescrever o backend para Workers e migrar as operações de persistência de SQLite local para uma base compatível com Cloudflare, como D1. Este repositório não faz essa migração e não deve anunciar o deploy do Worker como se a aplicação completa estivesse alojada na Cloudflare.
+A aplicação cria o esquema na primeira execução. Alterações futuras ao modelo de dados devem ser acompanhadas por migrações D1 controladas. O ficheiro SQLite da instalação antiga não é transferido automaticamente para o D1; é necessário exportá-lo a partir do servidor de origem antes de o desligar.

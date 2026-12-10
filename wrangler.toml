@@ -1,12 +1,23 @@
 name = "presenca-plus-edge"
-main = "cloudflare/worker.js"
+main = "cloudflare/worker.py"
 compatibility_date = "2026-12-10"
+compatibility_flags = ["python_workers"]
 workers_dev = true
 
+[[d1_databases]]
+binding = "DB"
+database_name = "presenca-plus-db"
+
+[[r2_buckets]]
+binding = "BACKUPS"
+
 [assets]
-directory = "./static"
+directory = "./cloudflare/site_assets"
 binding = "ASSETS"
 run_worker_first = true
+
+[triggers]
+crons = ["* * * * *", "0 0 * * *"]
 
 [observability]
 enabled = true

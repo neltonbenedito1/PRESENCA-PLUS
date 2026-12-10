@@ -1,0 +1,20 @@
+[project]
+name = "presenca-plus"
+version = "1.0.0"
+description = "PRESENÇA+ - controlo de assiduidade em Cloudflare Workers"
+requires-python = ">=3.13"
+dependencies = [
+    "Flask>=3.1,<4.0",
+    "Flask-SQLAlchemy>=3.1,<4.0",
+    "Flask-Login>=0.6,<1.0",
+    "Flask-WTF>=1.2,<2.0",
+    "sqlalchemy-cloudflare-d1==0.4.1",
+    "openpyxl>=3.1,<4.0",
+    "tzdata>=2025.2",
+]
+
+[dependency-groups]
+dev = [
+    "workers-py",
+    "workers-runtime-sdk",
+]
