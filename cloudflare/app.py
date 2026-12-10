@@ -34,7 +34,7 @@ app.config["SESSION_COOKIE_SECURE"] = os.getenv("COOKIE_SECURE", "1" if APP_ENV 
 
 if CLOUDFLARE_WORKER:
     # A ligação ao D1 é injectada pelo Python Worker em cada pedido.
-    from cloudflare.d1_runtime import d1_engine_options
+    from d1_runtime import d1_engine_options
     app.config["SQLALCHEMY_DATABASE_URI"] = "cloudflare_d1://"
     app.config["SQLALCHEMY_ENGINE_OPTIONS"] = d1_engine_options()
 else:
