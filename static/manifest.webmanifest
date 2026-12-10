@@ -1,0 +1,9 @@
+{
+  "name": "PRESENÇA+ | Gestão de Assiduidade",
+  "short_name": "PRESENÇA+",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f4f6fa",
+  "theme_color": "#14213d",
+  "icons": [{"src": "/static/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable"}]
+}
