@@ -60,9 +60,14 @@ jobs:
           cat /tmp/presenca-health.json
           grep -q '"status":"ok"' /tmp/presenca-health.json
           grep -q '"database":"connected"' /tmp/presenca-health.json
-          setup_status=$(curl --silent --show-error --output /tmp/presenca-setup.html --dump-header /tmp/presenca-setup.headers --write-out '%{http_code}' http://127.0.0.1:8787/setup)
-          echo "HTTP /setup: $setup_status"
-          cat /tmp/presenca-setup.headers
-          head -c 1500 /tmp/presenca-setup.html
-          test "$setup_status" = "200"
-          grep -q '<form' /tmp/presenca-setup.html
+          if setup_status=$(curl --silent --show-error --output /tmp/presenca-setup.html --dump-header /tmp/presenca-setup.headers --write-out '%{http_code}' --max-time 15 http://127.0.0.1:8787/setup); then
+            echo "HTTP /setup: $setup_status"
+            cat /tmp/presenca-setup.headers
+            head -c 1500 /tmp/presenca-setup.html
+            test "$setup_status" = "200"
+            grep -q '<form' /tmp/presenca-setup.html
+          else
+            echo "Pedido de /setup falhou. Logs do Worker:"
+            cat /tmp/presenca-worker.log
+            exit 1
+          fi
