@@ -58,8 +58,8 @@ jobs:
             exit 1
           fi
           cat /tmp/presenca-health.json
-          grep -q '"status":"ok"' /tmp/presenca-health.json
-          grep -q '"database":"connected"' /tmp/presenca-health.json
+          grep -Eq '"status"[[:space:]]*:[[:space:]]*"ok"' /tmp/presenca-health.json
+          grep -Eq '"database"[[:space:]]*:[[:space:]]*"connected"' /tmp/presenca-health.json
           if setup_status=$(curl --silent --show-error --output /tmp/presenca-setup.html --dump-header /tmp/presenca-setup.headers --write-out '%{http_code}' --max-time 15 http://127.0.0.1:8787/setup); then
             echo "HTTP /setup: $setup_status"
             cat /tmp/presenca-setup.headers
