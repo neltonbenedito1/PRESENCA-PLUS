@@ -1,0 +1,17 @@
+{% extends "base.html" %}{% block content %}
+<h2>Relatórios</h2>
+<form class="filter-panel row g-2 mb-3">
+  <div class="col-md-2"><label>De</label><input class="form-control" type="date" name="start" value="{{start}}"></div>
+  <div class="col-md-2"><label>Até</label><input class="form-control" type="date" name="end" value="{{end}}"></div>
+  <div class="col-md-2"><label>Departamento</label><select class="form-select" name="department_id"><option value="">Todos</option>{% for d in departments %}<option value="{{d.id}}" {% if request.args.get('department_id')==d.id|string %}selected{% endif %}>{{d.name}}</option>{% endfor %}</select></div>
+  <div class="col-md-2"><label>Estado</label><select class="form-select" name="status"><option value="">Todos</option>{% for s in ['Pontual','Atrasado','Presente','Falta justificada','Ausente'] %}<option {% if status_filter==s %}selected{% endif %}>{{s}}</option>{% endfor %}</select></div>
+  <div class="col-md-2"><label>Funcionário</label><input class="form-control" name="q" value="{{request.args.get('q','')}}" placeholder="Nome/código"></div>
+  <div class="col-md-2 align-self-end"><button class="btn btn-primary w-100">Aplicar filtros</button></div>
+</form>
+<div class="d-flex justify-content-end gap-2 mb-3">
+  <a class="btn btn-outline-success" href="{{url_for('reports_csv',start=start.isoformat(),end=end.isoformat(),department_id=request.args.get('department_id',''),status=status_filter,q=request.args.get('q',''))}}">Exportar CSV</a>
+  <a class="btn btn-outline-primary" href="{{url_for('reports_xlsx',start=start.isoformat(),end=end.isoformat(),department_id=request.args.get('department_id',''),status=status_filter,q=request.args.get('q',''))}}">Exportar XLSX</a>
+  <a class="btn btn-outline-danger" href="{{url_for('reports_pdf',start=start.isoformat(),end=end.isoformat(),department_id=request.args.get('department_id',''),status=status_filter,q=request.args.get('q',''))}}">Exportar PDF</a>
+</div>
+<div class="card p-3 table-responsive"><table class="table"><thead><tr><th>Data</th><th>Código</th><th>Funcionário</th><th>Entrada</th><th>Saída</th><th>Estado</th><th>Horas</th></tr></thead><tbody>{% for r in rows %}{% set h=((r.check_out-r.check_in).total_seconds()/3600) if r.check_out and r.check_in else 0 %}<tr><td>{{r.work_date}}</td><td>{{r.employee.code}}</td><td>{{r.employee.name}}</td><td>{{r.check_in.strftime('%H:%M') if r.check_in else '—'}}</td><td>{{r.check_out.strftime('%H:%M') if r.check_out else '—'}}</td><td>{{r.status}}</td><td>{{'%.2f'|format(h)}}</td></tr>{% else %}<tr><td colspan="7">Sem registos no período.</td></tr>{% endfor %}</tbody></table></div>
+{% endblock %}
