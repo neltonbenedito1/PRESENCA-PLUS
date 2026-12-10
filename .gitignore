@@ -13,3 +13,4 @@ backups/
 .coverage
 .DS_Store
 Thumbs.db
+cloudflare/site_assets/

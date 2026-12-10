@@ -6,6 +6,6 @@ if not exist .venv\Scripts\python.exe (
 )
 call .venv\Scripts\activate.bat
 python -m pip install --upgrade pip
-pip install -r requirements.txt
+pip install -r requirements-local.txt
 if not exist .env copy .env.example .env
 python app.py
