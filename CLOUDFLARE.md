@@ -15,13 +15,13 @@ O Worker funciona como gateway:
 
 ## 1. Preparar o backend Flask
 
-No servidor Linux, depois de clonar/copiar o repositório e instalar as dependências, execute o configurador incluído:
+Depois de clonar/copiar o repositório para o servidor e instalar as dependências, execute o configurador incluído:
 
-```bash
-bash scripts/configure_flask_production.sh
-```
+- Linux/macOS: `bash scripts/configure_flask_production.sh`
+- Windows: `py -3 scripts/configure_flask_production.py` (ou execute `scripts\\configure_flask_production.bat`)
 
-O script cria `.env` a partir de `.env.example` quando necessário e configura:
+O configurador Python é multiplataforma. O script cria `.env` a partir de `.env.example` quando necessário e configura:
+
 - `APP_ENV=production`;
 - `COOKIE_SECURE=1`;
 - `TRUST_PROXY_HEADERS=1`;
