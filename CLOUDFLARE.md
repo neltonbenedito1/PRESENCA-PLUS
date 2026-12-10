@@ -15,6 +15,23 @@ O Worker funciona como gateway:
 
 ## 1. Preparar o backend Flask
 
+No servidor Linux, depois de clonar/copiar o repositório e instalar as dependências, execute o configurador incluído:
+
+```bash
+bash scripts/configure_flask_production.sh
+```
+
+O script cria `.env` a partir de `.env.example` quando necessário e configura:
+- `APP_ENV=production`;
+- `COOKIE_SECURE=1`;
+- `TRUST_PROXY_HEADERS=1`;
+- uma `SECRET_KEY` aleatória e forte, gerada no próprio servidor se a chave actual estiver ausente, for de exemplo ou for demasiado curta.
+
+Uma chave válida já existente é preservada. O ficheiro `.env` recebe permissões restritas (`0600`) e nunca deve ser enviado para GitHub. O configurador não imprime nem revela a chave. Execute-o novamente apenas quando pretender aplicar estas definições ao backend.
+
+**Importante:** `TRUST_PROXY_HEADERS=1` só é seguro quando o backend não está exposto directamente à Internet e só recebe tráfego através do Worker/túnel/proxy de confiança. Restrinja a porta do Gunicorn a localhost/rede privada e não permita que clientes arbitrários enviem cabeçalhos `X-Forwarded-*`.
+
+
 No servidor que vai guardar os dados, instale o projecto e configure o ambiente:
 
 ```bash
