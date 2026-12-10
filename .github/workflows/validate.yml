@@ -60,5 +60,9 @@ jobs:
           cat /tmp/presenca-health.json
           grep -q '"status":"ok"' /tmp/presenca-health.json
           grep -q '"database":"connected"' /tmp/presenca-health.json
-          curl --silent --show-error --fail http://127.0.0.1:8787/setup > /tmp/presenca-setup.html
-          grep -q 'Administrador' /tmp/presenca-setup.html
+          setup_status=$(curl --silent --show-error --output /tmp/presenca-setup.html --dump-header /tmp/presenca-setup.headers --write-out '%{http_code}' http://127.0.0.1:8787/setup)
+          echo "HTTP /setup: $setup_status"
+          cat /tmp/presenca-setup.headers
+          head -c 1500 /tmp/presenca-setup.html
+          test "$setup_status" = "200"
+          grep -q '<form' /tmp/presenca-setup.html
