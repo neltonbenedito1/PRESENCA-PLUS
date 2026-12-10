@@ -8,7 +8,7 @@ A aplicação usa **SQLite**, guardado por padrão em `instance/assiduidade.db`.
 
 Para escolher outro caminho local, defina `DATABASE_PATH` no ambiente (ex.: `D:/Dados/PRESENCA+/assiduidade.db` no Windows ou `/srv/presenca/assiduidade.db` no Linux). A configuração `DATABASE_URL` não é utilizada. O GitHub guarda apenas o código; o ficheiro de dados não deve ser enviado para o repositório.
 
-**Cloudflare Workers/Pages não é o destino desta edição:** o SQLite precisa de um disco persistente local, enquanto os Workers não oferecem um sistema de ficheiros persistente para guardar a base de dados. Execute a aplicação num computador ou servidor sob seu controlo.
+**Cloudflare:** esta edição não executa o Flask nem guarda o SQLite dentro de Workers/Pages. O repositório inclui um Worker Wrangler que publica os ficheiros de `static/` e encaminha os pedidos para o backend Flask. O backend continua a correr num computador/servidor com disco persistente e a base SQLite local. Consulte [CLOUDFLARE.md](CLOUDFLARE.md) antes de configurar o deploy.
 
 Os backups são ficheiros SQLite locais, por padrão em `instance/backups`. Para resiliência, copie esses ficheiros para outro disco ou NAS sob seu controlo.
 
