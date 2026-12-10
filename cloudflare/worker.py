@@ -15,7 +15,7 @@ from flask import Response as FlaskResponse, request
 from pyodide.ffi import run_sync
 from workers import Response, WorkerEntrypoint, wsgi
 
-from app import app, check_late_employees, create_backup, initialize_cloudflare_database
+from cloudflare.app import app, check_late_employees, create_backup, initialize_cloudflare_database
 from cloudflare.asset_loader import CloudflareTemplateLoader
 from cloudflare.d1_runtime import reset_worker_env, set_worker_env
 
