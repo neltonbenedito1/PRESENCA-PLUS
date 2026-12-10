@@ -32,50 +32,8 @@ jobs:
 
       - name: Confirmar Worker de produção e remover gateway antigo
         run: |
-          grep -Eq '^name = "presenca"        run: uv run pywrangler deploy --dry-run
-
-      - name: Testar Worker, D1 e rota inicial localmente
-        shell: bash
-        run: |
-          set -euo pipefail
-          uv run pywrangler dev --ip 127.0.0.1 --port 8787 > /tmp/presenca-worker.log 2>&1 &
-          worker_pid=$!
-          trap 'kill "$worker_pid" 2>/dev/null || true' EXIT
-          ready=0
-          for attempt in $(seq 1 90); do
-            if curl --silent --show-error --fail http://127.0.0.1:8787/__edge-health > /tmp/presenca-health.json; then
-              ready=1
-              break
-            fi
-            if ! kill -0 "$worker_pid" 2>/dev/null; then
-              cat /tmp/presenca-worker.log
-              exit 1
-            fi
-            sleep 2
-          done
-          if [ "$ready" -ne 1 ]; then
-            cat /tmp/presenca-worker.log
-            echo "Worker não ficou disponível dentro do limite de tentativas."
-            exit 1
-          fi
-          cat /tmp/presenca-health.json
-          grep -Eq '"status"[[:space:]]*:[[:space:]]*"ok"' /tmp/presenca-health.json
-          grep -Eq '"database"[[:space:]]*:[[:space:]]*"connected"' /tmp/presenca-health.json
-          grep -Eq '"runtime"[[:space:]]*:[[:space:]]*"python-workers"' /tmp/presenca-health.json
-          grep -Eq '"worker"[[:space:]]*:[[:space:]]*"presenca"' /tmp/presenca-health.json
-          if setup_status=$(curl --silent --show-error --output /tmp/presenca-setup.html --dump-header /tmp/presenca-setup.headers --write-out '%{http_code}' --max-time 15 http://127.0.0.1:8787/setup); then
-            echo "HTTP /setup: $setup_status"
-            cat /tmp/presenca-setup.headers
-            head -c 1500 /tmp/presenca-setup.html
-            test "$setup_status" = "200"
-            grep -q '<form' /tmp/presenca-setup.html
-          else
-            echo "Pedido de /setup falhou. Logs do Worker:"
-            cat /tmp/presenca-worker.log
-            exit 1
-          fi
- wrangler.toml
-          test ! -e cloudflare/worker.js
+          grep -Fq 'name = "presenca"' wrangler.toml
+          test ! -f cloudflare/worker.js
 
       - name: Validar bundle Python Worker e Wrangler
         run: uv run pywrangler deploy --dry-run
@@ -107,6 +65,8 @@ jobs:
           cat /tmp/presenca-health.json
           grep -Eq '"status"[[:space:]]*:[[:space:]]*"ok"' /tmp/presenca-health.json
           grep -Eq '"database"[[:space:]]*:[[:space:]]*"connected"' /tmp/presenca-health.json
+          grep -Eq '"runtime"[[:space:]]*:[[:space:]]*"python-workers"' /tmp/presenca-health.json
+          grep -Eq '"worker"[[:space:]]*:[[:space:]]*"presenca"' /tmp/presenca-health.json
           if setup_status=$(curl --silent --show-error --output /tmp/presenca-setup.html --dump-header /tmp/presenca-setup.headers --write-out '%{http_code}' --max-time 15 http://127.0.0.1:8787/setup); then
             echo "HTTP /setup: $setup_status"
             cat /tmp/presenca-setup.headers
