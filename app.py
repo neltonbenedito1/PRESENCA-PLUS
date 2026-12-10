@@ -15,10 +15,15 @@ from flask_login import LoginManager, UserMixin, login_user, logout_user, login_
 from flask_wtf import CSRFProtect
 from werkzeug.security import generate_password_hash, check_password_hash
 from sqlalchemy import text, inspect
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 APP_TZ = ZoneInfo(os.getenv("APP_TIMEZONE", "Africa/Maputo"))
 app = Flask(__name__)
-app.config["SECRET_KEY"] = os.getenv("SECRET_KEY", "dev-only-change-me")
+APP_ENV = os.getenv("APP_ENV", "development").lower()
+SECRET_KEY = os.getenv("SECRET_KEY", "dev-only-change-me")
+if APP_ENV == "production" and SECRET_KEY in ("", "dev-only-change-me", "SUBSTITUIR_POR_CHAVE_FORTE"):
+    raise RuntimeError("Defina uma SECRET_KEY forte antes de executar PRESENÇA+ em produção.")
+app.config["SECRET_KEY"] = SECRET_KEY
 # Base de dados estritamente local: o ficheiro fica dentro de instance/ por padrão.
 # A configuração é estritamente local: não existe ligação a bases de dados remotas.
 Path(app.instance_path).mkdir(parents=True, exist_ok=True)
@@ -30,7 +35,11 @@ app.config["SQLALCHEMY_DATABASE_URI"] = f"sqlite:///{database_file.resolve().as_
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
-app.config["SESSION_COOKIE_SECURE"] = os.getenv("COOKIE_SECURE", "0") == "1"
+app.config["SESSION_COOKIE_SECURE"] = os.getenv("COOKIE_SECURE", "1" if APP_ENV == "production" else "0") == "1"
+# Quando activado, confia apenas no salto de proxy configurado (por exemplo, o Worker PRESENÇA+).
+# O backend deve estar acessível apenas através do proxy/túnel de confiança.
+if os.getenv("TRUST_PROXY_HEADERS", "0") == "1":
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {"connect_args": {"check_same_thread": False, "timeout": 30}}
 db = SQLAlchemy(app)
 login_manager = LoginManager(app)
