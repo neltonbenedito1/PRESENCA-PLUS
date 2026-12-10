@@ -89,6 +89,8 @@ class Default(WorkerEntrypoint):
                     return Response.json({
                         "status": "ok",
                         "service": "presenca-plus",
+                        "runtime": "python-workers",
+                        "worker": "presenca",
                         "database": "connected" if check else "unknown",
                     })
                 return await wsgi.fetch(app, request, self.env)

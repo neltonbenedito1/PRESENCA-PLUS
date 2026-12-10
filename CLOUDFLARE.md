@@ -16,7 +16,7 @@ A publicação não usa PRESENCA_BACKEND_URL, Gunicorn, VPS, servidor externo, n
 
 ## Workers Builds ligados ao GitHub
 
-O nome do Worker mantém-se presenca-plus-edge para coincidir com a ligação existente no painel Cloudflare.
+O nome do Worker tem de ser presenca para coincidir com o endereço que já utilizas: https://presenca.neltonbenedito1.workers.dev. Se o nome for diferente, Wrangler publica noutro endereço e o Worker antigo continua a responder no URL anterior.
 
 O repositório contém package.json com um comando de deploy auto-suficiente. Configure:
 
@@ -26,7 +26,7 @@ O repositório contém package.json com um comando de deploy auto-suficiente. Co
 
 O comando npm run deploy instala as dependências Python, prepara automaticamente cloudflare/site_assets/ e usa Pywrangler para empacotar e publicar o Worker. Não configure um build separado, para evitar repetir o mesmo trabalho.
 
-Nota sobre a ligação que já existe: as definições de Build/Deploy ficam guardadas no painel Workers Builds, não no GitHub nem no wrangler.toml. Se o Worker existente continuar configurado com npx wrangler deploy, actualize uma única vez o Deploy command para npm run deploy em Workers & Pages → presenca-plus-edge → Settings → Builds e deixe o Build command vazio. Não é necessário criar manualmente a base D1 nem o bucket R2; o provisionamento é feito pelo deploy conforme os bindings declarados.
+Nota sobre a ligação que já existe: as definições de Build/Deploy ficam guardadas no painel Workers Builds, não no GitHub nem no wrangler.toml. No painel, abra Workers & Pages → presenca → Settings → Builds. Defina o Deploy command como `npm run deploy`, deixe o Build command vazio, seleccione a branch `main` como production branch e guarde. Não defina `PRESENCA_BACKEND_URL`: o backend Flask já corre dentro do Python Worker. Não é necessário criar manualmente a base D1 nem o bucket R2; o provisionamento é feito pelo deploy conforme os bindings declarados.
 
 ## Recursos e dados
 
@@ -68,7 +68,7 @@ Para verificar apenas o edge health após publicar, abra:
 https://SEU-WORKER/__edge-health
 ~~~
 
-A resposta deve indicar status: ok e database: connected.
+A resposta deve indicar `status: ok`, `runtime: python-workers`, `worker: presenca` e `database: connected`. Este endpoint permite confirmar que o endereço está a servir o novo Python Worker e não o gateway JavaScript antigo.
 
 ## Base de dados e limitações
 

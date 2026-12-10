@@ -4,7 +4,7 @@ Aplicação web de controlo de funcionários, assiduidade, faltas, horários, tu
 
 ## Publicação integral no Cloudflare
 
-A edição Cloudflare corre num Python Worker, usa D1 como base de dados persistente e R2 para guardar backups. Não precisa de VPS, Gunicorn, servidor Flask externo, PostgreSQL, Firebase ou Supabase.
+A edição Cloudflare corre num Python Worker com o nome `presenca`, preservando o endereço https://presenca.neltonbenedito1.workers.dev. Usa D1 como base de dados persistente e R2 para guardar backups. Não precisa de VPS, Gunicorn, servidor Flask externo, PostgreSQL, Firebase ou Supabase.
 
 - Python Worker: executa o Flask e as rotas web/API.
 - D1: guarda contas, funcionários, presenças, faltas, turnos, permissões, auditoria, notificações, tokens e configurações.
