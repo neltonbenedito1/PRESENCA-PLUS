@@ -83,7 +83,7 @@ As notificações internas são guardadas na mesma base SQLite e funcionam sem c
 
 ## Segurança
 
-- Gere uma `SECRET_KEY` forte e mantenha-a fora do Git.
+- Gere uma `SECRET_KEY` forte e mantenha-a fora do Git. No servidor Linux, use `bash scripts/configure_flask_production.sh` para configurar o ambiente de produção sem revelar a chave.
 - Não publique `.env`, base de dados, dados pessoais ou backups.
 - Use `COOKIE_SECURE=1` quando a aplicação estiver atrás de HTTPS.
 - Restrinja a porta do servidor à rede necessária e utilize firewall.
