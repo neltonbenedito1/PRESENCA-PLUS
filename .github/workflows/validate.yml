@@ -1,0 +1,30 @@
+name: Validar PRESENÇA+
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Obter código
+        uses: actions/checkout@v4
+
+      - name: Preparar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verificar sintaxe Python
+        run: python -m compileall -q app.py wsgi.py late_scheduler.py
+
+      - name: Preparar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Validar configuração e bundle Wrangler
+        run: npx --yes wrangler@4.173.0 deploy --dry-run
